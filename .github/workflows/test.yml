@@ -13,7 +13,7 @@ jobs:
     # Runs on the template too — the template now ships a working demo
     # passthrough pipeline + fixture so the harness gets exercised here
     # before consumer repos inherit it.
-    uses: jpe-cribl/.github/.github/workflows/cribl-pack-test.yml@d81df623051af4c98f0fb8a606c71e5be67246b5 # main
+    uses: jpe-cribl/.github/.github/workflows/cribl-pack-test.yml@e7105cbb47d45329f1fd0288dd292b340d4a64b8 # main
     with:
       # CHANGE per pack: 'edge' for Cribl Edge packs, 'stream' for Cribl Stream packs.
       pack_type: stream
