@@ -12,4 +12,4 @@ permissions:
 jobs:
   release:
     if: github.event.repository.is_template == false
-    uses: jpe-cribl/.github/.github/workflows/cribl-pack-release.yml@70013b438f7f43b0f7c6068a420e697f8db1eec5 # main
+    uses: jpe-cribl/.github/.github/workflows/cribl-pack-release.yml@cf99d28974d027aea9f4edb5ef0f8c60b835616e # main
