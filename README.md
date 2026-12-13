@@ -69,6 +69,28 @@ KEEP=1 node --experimental-strip-types e2e/run.ts   # keep Cribl up afterward:
 
 See [`docs/e2e-testing.md`](docs/e2e-testing.md).
 
+## Validation
+
+`make validate` is the one pre-PR check for pack structure — it runs locally
+and in CI on every pull request. It builds the `.crbl`, then fails with a
+clear message when any of these are wrong:
+
+- `package.json` is missing a non-empty `name`, `version`, `description`,
+  `author`, or `tags`
+- a route references a pipeline that does not exist
+- a pipeline or pipeline function references a lookup file that does not exist
+- a sample file under `data/samples/` does not parse as JSON
+- `README.md` is missing a section the template README requires
+- the packed `.crbl` is missing a required file
+
+```sh
+make validate
+```
+
+Needs only `jq` and `tar`, plus either `yq` or python3 with PyYAML for YAML
+parsing (the Nix dev shell provides both). The full rule list lives in
+[`docs/validator-rules.md`](docs/validator-rules.md).
+
 ## Releases
 
 Don't tag versions manually. release-please opens a PR with the computed
