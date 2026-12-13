@@ -5,6 +5,7 @@
 
 # Build artifacts
 *.crbl
+.tools/
 
 # Node / TypeScript
 node_modules/

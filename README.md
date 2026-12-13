@@ -88,8 +88,13 @@ make validate
 ```
 
 Needs only `jq` and `tar`, plus either `yq` or python3 with PyYAML for YAML
-parsing (the Nix dev shell provides both). The full rule list lives in
-[`docs/validator-rules.md`](docs/validator-rules.md).
+parsing (the Nix dev shell provides both). `make validate` also runs a
+[gitleaks](https://github.com/gitleaks/gitleaks) secret scan over the pack's
+files (default ruleset plus an internal-address rule, configured in
+[`.gitleaks.toml`](.gitleaks.toml)) — install gitleaks with
+`scripts/install-gitleaks.sh` (pins a checksum-verified release into
+`.tools/bin`), `brew install gitleaks`, or the Nix dev shell. The full rule
+list lives in [`docs/validator-rules.md`](docs/validator-rules.md).
 
 ## Releases
 

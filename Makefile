@@ -48,8 +48,9 @@ lint: ## Lint with Biome (lint + format check)
 format: ## Auto-format with Biome
 	cd tests && pnpm run format
 
-validate: build ## Validate pack: manifest, routes, lookups, samples, README, .crbl contents
+validate: build ## Validate pack: manifest, routes, lookups, samples, README, .crbl contents, secrets
 	@bash scripts/validate-pack.sh . "$(CRBL_FILE)"
+	@bash scripts/secret-scan.sh
 
 clean: ## Remove build artifacts, node_modules, and stop Docker
 	rm -f *.crbl
