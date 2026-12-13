@@ -71,30 +71,36 @@ See [`docs/e2e-testing.md`](docs/e2e-testing.md).
 
 ## Validation
 
-`make validate` is the one pre-PR check for pack structure — it runs locally
-and in CI on every pull request. It builds the `.crbl`, then fails with a
-clear message when any of these are wrong:
+`make validate` is the one pre-PR check — it runs locally and in CI on every
+pull request. It builds the `.crbl`, then runs three legs:
 
-- `package.json` is missing a non-empty `name`, `version`, `description`,
-  `author`, or `tags`
-- a route references a pipeline that does not exist
-- a pipeline or pipeline function references a lookup file that does not exist
-- a sample file under `data/samples/` does not parse as JSON
-- `README.md` is missing a section the template README requires
-- the packed `.crbl` is missing a required file
+- **Structure** (`scripts/validate-pack.sh`) — fails with a clear message when
+  any of these are wrong:
+  - `package.json` is missing a non-empty `name`, `version`, `description`,
+    `author`, or `tags`
+  - a route references a pipeline that does not exist
+  - a pipeline or pipeline function references a lookup file that does not
+    exist
+  - a sample file under `data/samples/` does not parse as JSON
+  - `README.md` is missing a section the template README requires
+  - the packed `.crbl` is missing a required file
+- **Secrets** (`scripts/secret-scan.sh`) — gitleaks over the pack's files
+  (config in [`.gitleaks.toml`](.gitleaks.toml): default ruleset plus an
+  internal-address rule). Fails on anything that looks like a real token,
+  password, private key, or RFC 1918 address.
+- **Teeth** (`scripts/validate-teeth.sh`) — replays the deliberately broken
+  fixtures under `tests/fixtures/validator/` and proves every check above
+  still fails when it should.
 
 ```sh
 make validate
 ```
 
 Needs only `jq` and `tar`, plus either `yq` or python3 with PyYAML for YAML
-parsing (the Nix dev shell provides both). `make validate` also runs a
-[gitleaks](https://github.com/gitleaks/gitleaks) secret scan over the pack's
-files (default ruleset plus an internal-address rule, configured in
-[`.gitleaks.toml`](.gitleaks.toml)) — install gitleaks with
-`scripts/install-gitleaks.sh` (pins a checksum-verified release into
-`.tools/bin`), `brew install gitleaks`, or the Nix dev shell. The full rule
-list lives in [`docs/validator-rules.md`](docs/validator-rules.md).
+parsing, and gitleaks for the secrets leg. The Nix dev shell ships all of it;
+elsewhere: `scripts/install-gitleaks.sh` pins a checksum-verified release
+into `.tools/bin`, or `brew install gitleaks`. The full rule list lives in
+[`docs/validator-rules.md`](docs/validator-rules.md).
 
 ## Releases
 
