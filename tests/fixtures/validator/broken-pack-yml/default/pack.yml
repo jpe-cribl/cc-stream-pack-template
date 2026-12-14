@@ -1,0 +1,3 @@
+# Teeth fixture: malformed pack manifest. The unterminated quoted scalar
+# below must make scripts/validate-pack.sh fail on default/pack.yml.
+logo: "unclosed-scalar

@@ -48,7 +48,8 @@ lint: ## Lint with Biome (lint + format check)
 format: ## Auto-format with Biome
 	cd tests && pnpm run format
 
-validate: build ## Validate pack: manifest, routes, lookups, samples, README, .crbl contents, secrets, validator teeth
+validate: build ## Validate pack: manifest, pack metadata, routes, lookups, samples, README, .crbl contents, secrets, validator teeth
+	@bash scripts/secret-scan.sh --check
 	@bash scripts/validate-pack.sh . "$(CRBL_FILE)"
 	@bash scripts/secret-scan.sh
 	@bash scripts/validate-teeth.sh

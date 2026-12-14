@@ -12,6 +12,8 @@
 #
 # Fails (exit 1) with one `ERROR:` line per problem when:
 #   - package.json lacks a non-empty name, version, description, author, tags
+#   - a required pack metadata file (default/pack.yml, default/inputs.yml,
+#     default/samples.yml) is missing or does not parse as YAML
 #   - a route references a pipeline that does not exist
 #   - a pipeline or pipeline function references a lookup file that does not
 #     exist (Lookup('<id>', ...) in eval expressions, or conf.lookup.file in
@@ -20,8 +22,10 @@
 #   - README.md lacks a section the template README requires
 #   - the packed .crbl is missing a required file
 #
-# YAML parsing uses yq when available, else python3 + PyYAML. Override the
-# autodetection with VALIDATE_YAML_BACKEND=yq|python3.
+# YAML parsing uses the Go yq (mikefarah/yq) when that is what is on PATH,
+# else python3 + PyYAML — the Python yq (kislyuk) wraps jq and rejects the
+# -o=json flag, so it is never used here. Override the autodetection with
+# VALIDATE_YAML_BACKEND=yq|python3.
 #
 # Teeth fixtures under tests/fixtures/validator/ feed deliberately broken pack
 # copies through this script — see scripts/validate-teeth.sh.
@@ -62,7 +66,12 @@ yaml_to_json() {
 	local file="$1"
 	local backend="${VALIDATE_YAML_BACKEND:-}"
 	if [[ -z $backend ]]; then
-		if command -v yq >/dev/null 2>&1; then
+		# The -o=json invocation below is the Go yq (mikefarah) syntax. The
+		# Python yq (kislyuk) passes flags through to jq, which exits 2 on
+		# the unknown -o option — so only trust a yq that identifies itself
+		# as mikefarah's, and fall back to python3 + PyYAML otherwise.
+		if command -v yq >/dev/null 2>&1 &&
+			yq --version 2>&1 | grep -qi 'mikefarah'; then
 			backend=yq
 		else
 			backend=python3
@@ -107,7 +116,26 @@ else
 	done
 fi
 
-# ---- 2. routes reference pipelines that exist ----------------------------
+# ---- 2. required pack metadata parses as YAML ------------------------------
+
+echo "-> required pack metadata parses as YAML"
+# The pack manifest and its input/sample catalogs must exist and parse —
+# Cribl rejects a pack whose metadata is malformed, and a file that is
+# missing outright is as broken as one that does not parse.
+REQUIRED_PACK_YAML=(
+	"default/pack.yml"
+	"default/inputs.yml"
+	"default/samples.yml"
+)
+for rel in "${REQUIRED_PACK_YAML[@]}"; do
+	if [[ ! -f "$PACK_ROOT/$rel" ]]; then
+		err "$rel is missing from the pack"
+	elif ! yaml_to_json "$PACK_ROOT/$rel" >/dev/null; then
+		err "$rel does not parse as YAML"
+	fi
+done
+
+# ---- 3. routes reference pipelines that exist ------------------------------
 
 echo "-> routes reference existing pipelines"
 ROUTE_YML="$PACK_ROOT/default/pipelines/route.yml"
@@ -138,7 +166,7 @@ else
 	fi
 fi
 
-# ---- 3. pipeline lookup references exist ---------------------------------
+# ---- 4. pipeline lookup references exist ----------------------------------
 
 echo "-> pipeline lookup references exist"
 LOOKUPS_DIR="$PACK_ROOT/default/lookups"
@@ -185,7 +213,7 @@ for conf in "$PIPELINES_DIR"/*/conf.yml; do
 done
 shopt -u nullglob
 
-# ---- 4. sample files parse as JSON ----------------------------------------
+# ---- 5. sample files parse as JSON ----------------------------------------
 
 echo "-> data/samples/*.json parse"
 # Only parse what is there — an empty data/samples/ is legal (pass-through
@@ -198,7 +226,7 @@ for sample in "$PACK_ROOT"/data/samples/*.json; do
 	fi
 done
 
-# ---- 5. README has the template's sections --------------------------------
+# ---- 6. README has the template's sections --------------------------------
 
 echo "-> README.md required sections"
 # Keep in sync with the template README's `##` headings. Packs may add
@@ -225,7 +253,7 @@ else
 	done
 fi
 
-# ---- 6. packed .crbl contains the required files ---------------------------
+# ---- 7. packed .crbl contains the required files ---------------------------
 
 echo "-> .crbl required contents"
 # Mirrors the whitelist of the Makefile `build` target and the shared

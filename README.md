@@ -78,6 +78,8 @@ pull request. It builds the `.crbl`, then runs three legs:
   any of these are wrong:
   - `package.json` is missing a non-empty `name`, `version`, `description`,
     `author`, or `tags`
+  - `default/pack.yml`, `default/inputs.yml`, or `default/samples.yml` is
+    missing or does not parse as YAML
   - a route references a pipeline that does not exist
   - a pipeline or pipeline function references a lookup file that does not
     exist
@@ -96,11 +98,22 @@ pull request. It builds the `.crbl`, then runs three legs:
 make validate
 ```
 
-Needs only `jq` and `tar`, plus either `yq` or python3 with PyYAML for YAML
-parsing, and gitleaks for the secrets leg. The Nix dev shell ships all of it;
-elsewhere: `scripts/install-gitleaks.sh` pins a checksum-verified release
-into `.tools/bin`, or `brew install gitleaks`. The full rule list lives in
-[`docs/validator-rules.md`](docs/validator-rules.md).
+Dependencies for `make validate`:
+
+- `jq`, `tar`, and `git` (always required)
+- a YAML parser: the **Go `yq`** (github.com/mikefarah/yq — what `nix
+  develop` and most distro packages ship) **or** python3 (3.8+) with PyYAML.
+  The validator only uses a `yq` that identifies itself as mikefarah's Go
+  build; any other `yq` on PATH (e.g. the Python `yq`, which wraps jq and
+  rejects the flags the validator needs) is ignored in favour of python3.
+- `gitleaks` for the secrets leg. A missing `gitleaks` fails the run
+  immediately — before any pack check runs — with one message naming the
+  tool and how to install it, so a missing tool is never mistaken for a
+  broken pack. The Nix dev shell ships all of it; elsewhere
+  `scripts/install-gitleaks.sh` pins a checksum-verified release into
+  `.tools/bin`, or `brew install gitleaks`.
+
+The full rule list lives in [`docs/validator-rules.md`](docs/validator-rules.md).
 
 ## Releases
 
