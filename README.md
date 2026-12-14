@@ -8,6 +8,8 @@ Makefile that wraps the common day-to-day commands.
 
 - **Test harness** — Vitest tests that validate route + pipeline behavior against
   a live Cribl container (auto-discovered fixtures, no test code edits to add cases)
+- **Validation** — `make validate` checks pack structure, sample data, README
+  sections, the packed `.crbl`, and scans shipped files for secrets (gitleaks)
 - **CI** — reusable GitHub Actions workflows for validate + test + release
 - **Lint/format** — Biome with pre-commit hook (lefthook)
 - **Release** — release-please-driven version bumps + `.crbl` artifact upload
@@ -53,6 +55,7 @@ make typecheck          # tsc --noEmit
 make lint               # biome check
 make format             # biome format --write
 make build              # build .crbl artifact
+make validate           # build + validate structure, secrets, .crbl
 make docker-down        # stop test container
 ```
 
@@ -68,6 +71,28 @@ KEEP=1 node --experimental-strip-types e2e/run.ts   # keep Cribl up afterward:
 ```
 
 See [`docs/e2e-testing.md`](docs/e2e-testing.md).
+
+## Validation
+
+`make validate` is the one check to run locally before opening a PR. It
+builds the pack, then fails with a clear message when any of these is wrong:
+
+- `package.json` lacks `name`, `version`, `description`, `author` or `tags`
+- a route references a pipeline that does not exist
+- a pipeline or function references a lookup file that is not in
+  `default/lookups/`
+- a file in `data/samples/` does not parse
+- `README.md` lacks a section the template README has
+- the packed `.crbl` is missing a required file
+- gitleaks finds a credential-like string or an internal network address in
+  the files the pack ships (config: [`.gitleaks.toml`](.gitleaks.toml); false
+  positives go in a `.gitleaksignore` at the pack root)
+
+After the real checks, it re-runs the validator against deliberately broken
+fixtures derived from [`tests/fixtures/validator/`](tests/fixtures/validator/)
+to prove every check still fails when it should. Needs `jq`, `yq`, `gitleaks`
+and `tar` — all in the dev shell ([`flake.nix`](flake.nix)); no Node or Docker
+required. See [`docs/validator-rules.md`](docs/validator-rules.md).
 
 ## Releases
 

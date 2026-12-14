@@ -48,11 +48,8 @@ lint: ## Lint with Biome (lint + format check)
 format: ## Auto-format with Biome
 	cd tests && pnpm run format
 
-validate: build ## Build pack and remind to run the structural pack validator
-	@echo ""
-	@echo "Pack built: $(CRBL_FILE)"
-	@echo ""
-	@echo "Run your structural pack validator against $(CRBL_FILE) before opening a PR."
+validate: build ## Validate the pack: structure, lookups, samples, README, .crbl, secrets (needs jq, yq, gitleaks)
+	@bash scripts/validate-pack.sh --pack-root . --crbl "$(CRBL_FILE)"
 
 clean: ## Remove build artifacts, node_modules, and stop Docker
 	rm -f *.crbl

@@ -35,6 +35,7 @@ every `git commit` going forward.
 ## Iterating
 
 ```sh
+make validate           # build + validate structure, secrets, .crbl (no Docker)
 make docker-up          # start cribl/cribl test container
 make test               # vitest run (auto-discovers fixtures)
 make lint               # biome check
@@ -43,6 +44,10 @@ make typecheck          # tsc --noEmit
 make docker-down        # stop cribl
 make clean              # purge node_modules, .crbl artifacts, container state
 ```
+
+`make validate` needs `jq`, `yq`, `gitleaks` and `tar` — all preinstalled in
+the Nix dev shell above. See [`validator-rules.md`](validator-rules.md) for
+what it checks.
 
 ## Skipping the pre-commit hook
 
