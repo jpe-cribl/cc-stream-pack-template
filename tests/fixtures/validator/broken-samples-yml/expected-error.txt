@@ -1,0 +1,1 @@
+default/samples.yml does not parse as YAML

@@ -69,6 +69,52 @@ KEEP=1 node --experimental-strip-types e2e/run.ts   # keep Cribl up afterward:
 
 See [`docs/e2e-testing.md`](docs/e2e-testing.md).
 
+## Validation
+
+`make validate` is the one pre-PR check — it runs locally and in CI on every
+pull request. It builds the `.crbl`, then runs three legs:
+
+- **Structure** (`scripts/validate-pack.sh`) — fails with a clear message when
+  any of these are wrong:
+  - `package.json` is missing a non-empty `name`, `version`, `description`,
+    `author`, or `tags`
+  - `default/pack.yml`, `default/inputs.yml`, or `default/samples.yml` is
+    missing or does not parse as YAML
+  - a route references a pipeline that does not exist
+  - a pipeline or pipeline function references a lookup file that does not
+    exist
+  - a sample file under `data/samples/` does not parse as JSON
+  - `README.md` is missing a section the template README requires
+  - the packed `.crbl` is missing a required file
+- **Secrets** (`scripts/secret-scan.sh`) — gitleaks over the pack's files
+  (config in [`.gitleaks.toml`](.gitleaks.toml): default ruleset plus an
+  internal-address rule). Fails on anything that looks like a real token,
+  password, private key, or RFC 1918 address.
+- **Teeth** (`scripts/validate-teeth.sh`) — replays the deliberately broken
+  fixtures under `tests/fixtures/validator/` and proves every check above
+  still fails when it should.
+
+```sh
+make validate
+```
+
+Dependencies for `make validate`:
+
+- `jq`, `tar`, and `git` (always required)
+- a YAML parser: the **Go `yq`** (github.com/mikefarah/yq — what `nix
+  develop` and most distro packages ship) **or** python3 (3.8+) with PyYAML.
+  The validator only uses a `yq` that identifies itself as mikefarah's Go
+  build; any other `yq` on PATH (e.g. the Python `yq`, which wraps jq and
+  rejects the flags the validator needs) is ignored in favour of python3.
+- `gitleaks` for the secrets leg. A missing `gitleaks` fails the run
+  immediately — before any pack check runs — with one message naming the
+  tool and how to install it, so a missing tool is never mistaken for a
+  broken pack. The Nix dev shell ships all of it; elsewhere
+  `scripts/install-gitleaks.sh` pins a checksum-verified release into
+  `.tools/bin`, or `brew install gitleaks`.
+
+The full rule list lives in [`docs/validator-rules.md`](docs/validator-rules.md).
+
 ## Releases
 
 Don't tag versions manually. release-please opens a PR with the computed

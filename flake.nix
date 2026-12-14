@@ -45,6 +45,7 @@
               yq-go
               jq
               markdownlint-cli2
+              gitleaks
             ];
           };
         }

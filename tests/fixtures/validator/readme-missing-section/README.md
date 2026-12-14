@@ -1,0 +1,128 @@
+# cc-stream-pack-template
+
+Template repository for new Cribl Stream packs. Provides a TypeScript +
+Vitest test harness, Biome lint/format, reusable GitHub Actions workflows, and a
+Makefile that wraps the common day-to-day commands.
+
+## What's in the box
+
+- **Test harness** — Vitest tests that validate route + pipeline behavior against
+  a live Cribl container (auto-discovered fixtures, no test code edits to add cases)
+- **CI** — reusable GitHub Actions workflows for validate + test + release
+- **Lint/format** — Biome with pre-commit hook (lefthook)
+- **Release** — release-please-driven version bumps + `.crbl` artifact upload
+
+## Installation
+
+```sh
+GH_TOKEN=<org-admin-token> \
+  gh repo create <owner>/cc-stream-<source>-io \
+    --template <template-owner>/cc-stream-pack-template \
+    --public --clone
+
+cd cc-stream-<source>-io
+make install            # installs Node test deps
+nix develop             # enter the dev shell, then: lefthook install
+```
+
+Org-repo creation needs a token with `Administration: Read & write` on the
+target org (standard user PATs typically can't). `make install` needs Node
+20+ and pnpm 10+. Docker is only needed for `make test`. See
+[`docs/development.md`](docs/development.md) for the dev shell.
+
+## After scaffolding
+
+Replace template placeholders before opening your first PR:
+
+- `package.json` — `name`, `displayName`, `description`, `tags`, `author`
+- `.github/workflows/test.yml` — flip `pack_type:` from `edge` to `stream` if
+  this is a Cribl Stream pack (default is `edge`)
+- `default/pack.yml` — optional: replace the empty `logo:` with a base64 PNG
+  for the Cribl UI
+
+Then replace the demo passthrough pipeline (`default/pipelines/passthrough/`)
+and its fixture (`tests/fixtures/passthrough/`) with your pack's real
+pipelines and fixtures.
+
+## Usage
+
+```sh
+make docker-up          # start cribl/cribl test container
+make test               # vitest run (auto-discovers fixtures)
+make typecheck          # tsc --noEmit
+make lint               # biome check
+make format             # biome format --write
+make build              # build .crbl artifact
+make docker-down        # stop test container
+```
+
+Add a fixture under `tests/fixtures/<pipeline>/<case>.json` and `make test`
+picks it up automatically — no code changes required.
+
+End-to-end proof against a real routing engine (not `/preview`):
+
+```sh
+node --experimental-strip-types e2e/run.ts          # 1000 events in -> counted out
+KEEP=1 node --experimental-strip-types e2e/run.ts   # keep Cribl up afterward:
+                                                    # http://localhost:19000 (admin/admin)
+```
+
+See [`docs/e2e-testing.md`](docs/e2e-testing.md).
+
+## Validation
+
+`make validate` is the one pre-PR check — it runs locally and in CI on every
+pull request. It builds the `.crbl`, then runs three legs:
+
+- **Structure** (`scripts/validate-pack.sh`) — fails with a clear message when
+  any of these are wrong:
+  - `package.json` is missing a non-empty `name`, `version`, `description`,
+    `author`, or `tags`
+  - a route references a pipeline that does not exist
+  - a pipeline or pipeline function references a lookup file that does not
+    exist
+  - a sample file under `data/samples/` does not parse as JSON
+  - `README.md` is missing a section the template README requires
+  - the packed `.crbl` is missing a required file
+- **Secrets** (`scripts/secret-scan.sh`) — gitleaks over the pack's files
+  (config in [`.gitleaks.toml`](.gitleaks.toml): default ruleset plus an
+  internal-address rule). Fails on anything that looks like a real token,
+  password, private key, or RFC 1918 address.
+- **Teeth** (`scripts/validate-teeth.sh`) — replays the deliberately broken
+  fixtures under `tests/fixtures/validator/` and proves every check above
+  still fails when it should.
+
+```sh
+make validate
+```
+
+Needs only `jq` and `tar`, plus either `yq` or python3 with PyYAML for YAML
+parsing, and gitleaks for the secrets leg. The Nix dev shell ships all of it;
+elsewhere: `scripts/install-gitleaks.sh` pins a checksum-verified release
+into `.tools/bin`, or `brew install gitleaks`. The full rule list lives in
+[`docs/validator-rules.md`](docs/validator-rules.md).
+
+## Documentation
+
+| Doc | What it covers |
+| --- | --- |
+| [`docs/development.md`](docs/development.md) | Local dev setup, Make targets, optional Nix shell |
+| [`docs/test-harness.md`](docs/test-harness.md) | What gets tested, fixture conventions, Cribl version matrix |
+| [`docs/e2e-testing.md`](docs/e2e-testing.md) | Real-container e2e runs, KEEP=1 inspection, CI login options |
+| [`docs/file-boundary.md`](docs/file-boundary.md) | Generic vs pack-specific files (sync rules) |
+| [`docs/release-process.md`](docs/release-process.md) | release-please flow, version bump rules |
+| [`docs/validator-rules.md`](docs/validator-rules.md) | Pack-structure validation rules + how they're enforced |
+| [`.github/README.md`](.github/README.md) | Reusable workflows reference |
+
+## Contributing
+
+Conventional commits required (`feat:`, `fix:`, `chore:`, `docs:`). Branches
+must start with `feat/`, `fix/`, `chore/`, etc. (org ruleset). PRs against
+`main` are squash-merged.
+
+Changes here propagate to every downstream pack — tread carefully. See
+[`AGENTS.md`](AGENTS.md) and [`docs/file-boundary.md`](docs/file-boundary.md).
+
+## License
+
+Apache-2.0 — see [`LICENSE`](LICENSE).

@@ -1,0 +1,3 @@
+# Teeth fixture: malformed sample catalog. The unterminated flow mapping
+# below must make scripts/validate-pack.sh fail on default/samples.yml.
+samples: {unclosed
