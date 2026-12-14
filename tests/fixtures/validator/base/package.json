@@ -1,0 +1,13 @@
+{
+  "name": "cc-stream-validator-selftest-io",
+  "version": "0.0.0",
+  "author": "Validator Selftest <selftest@example.invalid>",
+  "description": "Minimal valid pack — tests/validator-selftest.sh derives deliberately broken cases from this fixture.",
+  "displayName": "Validator Selftest Pack",
+  "tags": {
+    "streamtags": [
+      "selftest"
+    ]
+  },
+  "exports": []
+}

@@ -1,0 +1,9 @@
+[
+  {
+    "_raw": "hello from the validator selftest",
+    "datatype": "validator-selftest",
+    "host": "selftest",
+    "source": "selftest:sample",
+    "_time": 1700000000
+  }
+]

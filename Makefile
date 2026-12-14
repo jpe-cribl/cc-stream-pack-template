@@ -50,6 +50,7 @@ format: ## Auto-format with Biome
 
 validate: build ## Validate the pack: structure, lookups, samples, README, .crbl, secrets (needs jq, yq, gitleaks)
 	@bash scripts/validate-pack.sh --pack-root . --crbl "$(CRBL_FILE)"
+	@bash tests/validator-selftest.sh
 
 clean: ## Remove build artifacts, node_modules, and stop Docker
 	rm -f *.crbl

@@ -1,0 +1,15 @@
+id: default
+groups: {}
+comments: []
+routes:
+  - id: passthrough
+    name: Selftest Passthrough
+    final: true
+    disabled: false
+    pipeline: passthrough
+    description: "Route for the validator selftest fixture."
+    enableOutputExpression: false
+    targetContext: group
+    filter: "datatype=='validator-selftest'"
+    clones: []
+    output: __group
