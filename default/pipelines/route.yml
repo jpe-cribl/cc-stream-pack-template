@@ -18,3 +18,12 @@ routes:
     filter: "datatype=='cribl-demo'"
     clones: []
     output: __group
+  # Preserve unmatched events with Cribl's built-in pass-through pipeline.
+  - id: default
+    name: Default
+    final: true
+    disabled: false
+    pipeline: passthru
+    filter: "true"
+    clones: []
+    output: default
