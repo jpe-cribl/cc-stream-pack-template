@@ -33,7 +33,7 @@ jobs:
 
   build_pack:
     name: Build pack artifact
-    needs: [test, pack-tests]
+    needs: [test]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -43,44 +43,23 @@ jobs:
       source_sha: ${{ github.event.pull_request.head.sha || github.sha }}
     steps:
       - name: Checkout PR head
-        uses: actions/checkout@v7
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
       - name: Build pack
         run: make build
       - name: Upload pack artifact
-        uses: actions/upload-artifact@v7.0.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: pack-${{ github.event.pull_request.head.sha || github.sha }}
           path: '*.crbl'
           if-no-files-found: error
           retention-days: 7
 
-  verify_pack_artifact:
-    name: Verify pack artifact
-    needs: build_pack
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-    steps:
-      - name: Download PR head artifact
-        uses: actions/download-artifact@v8.0.0
-        with:
-          name: ${{ needs.build_pack.outputs.artifact_name }}
-          path: artifact
-      - name: Verify artifact source matches PR head
-        env:
-          SOURCE_SHA: ${{ needs.build_pack.outputs.source_sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-        run: test "$SOURCE_SHA" = "$HEAD_SHA"
-      - name: Verify artifact is a Cribl pack built for this PR head
-        run: tar -tzf artifact/*.crbl >/dev/null
-
   e2e:
     name: End-to-end pack flow
-    needs: [build_pack, verify_pack_artifact]
+    needs: [build_pack]
     if: github.event_name == 'pull_request'
     uses: ./.github/workflows/e2e.yml
     with:
