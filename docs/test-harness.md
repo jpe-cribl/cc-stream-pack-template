@@ -6,8 +6,11 @@ convention — no TypeScript edits needed to add tests.
 ## What gets tested
 
 - **`routes.test.ts` (structure)**: `route.yml` exists. Every route has a
-  pipeline, and every referenced pipeline file exists. Routes use
-  `output: __group`. No filter is statically falsy. No pipeline is named `main`.
+  pipeline, and every pack pipeline has a config file. The default route uses
+  Cribl's built-in pipeline and has no pack-local config file. The suite checks
+  the [default catch-all route rule](validator-rules.md), plus non-default
+  routes use `output: __group`, no filter is statically falsy, and no pipeline
+  is named `main`.
 - **`routes.test.ts` (dynamic flow)**: per route, a synthetic event that
   matches its filter reaches the named pipeline and is not dropped. Uses live
   Cribl.
