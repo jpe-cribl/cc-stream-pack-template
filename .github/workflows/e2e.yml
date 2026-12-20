@@ -1,15 +1,39 @@
 name: E2E
 
+# Called by test.yml for every PR after it has built and verified the pack artifact.
 on:
-  workflow_dispatch:
-  pull_request:
-    paths:
-      - 'e2e/**'
-      - '.github/workflows/e2e.yml'
+  workflow_call:
+    inputs:
+      artifact_name:
+        description: Artifact containing the built .crbl for source_sha.
+        required: true
+        type: string
+      source_sha:
+        description: PR head commit used to build the artifact.
+        required: true
+        type: string
 
 permissions:
   contents: read
 
 jobs:
   e2e:
-    uses: jpe-cribl/.github/.github/workflows/cribl-pack-e2e.yml@v0
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout PR head
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.source_sha }}
+          persist-credentials: false
+      - name: Download built pack artifact
+        uses: actions/download-artifact@v8.0.0
+        with:
+          name: ${{ inputs.artifact_name }}
+          path: artifact
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Run pack end-to-end flow
+        run: node --experimental-strip-types e2e/run.ts artifact/*.crbl

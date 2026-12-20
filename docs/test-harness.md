@@ -14,11 +14,12 @@ convention — no TypeScript edits needed to add tests.
 - **`routes.test.ts` (dynamic flow)**: per route, a synthetic event that
   matches its filter reaches the named pipeline and is not dropped. Uses live
   Cribl.
-- **`pipelines.test.ts`**: per fixture, the pipeline produces non-empty
-  output. Output partially matches `<case>.expected.json` when present.
-  Required fields are asserted (`sourcetype` + `index` for Edge; `host` +
-  `source` + `_time` for Stream) unless a `.skip-required-fields` marker
-  exists.
+- **`pipelines.test.ts`**: every pack pipeline has a registered sample,
+  matching input and expected fixtures, and output assertions. Each fixture
+  must produce the expected number of events and partially match its expected
+  fields. Required fields are asserted (`sourcetype` + `index` for Edge;
+  `host` + `source` + `_time` for Stream) unless a `.skip-required-fields`
+  marker exists.
 - **`tarball-parity.test.ts`**: the whitelist in
   `tests/cribl-client.ts::PACK_ROOT_ENTRIES` (used by every test-time pack
   install) matches `INCLUDE=` in the shared `scripts/build-crbl.sh` from
@@ -36,13 +37,15 @@ guard catches.
 
 ```text
 tests/fixtures/<pipeline-name>/<case>.json           # input event(s)
-tests/fixtures/<pipeline-name>/<case>.expected.json  # optional partial-match expected output
+tests/fixtures/<pipeline-name>/<case>.expected.json  # required partial-match expected output
 tests/fixtures/.skip-required-fields                 # optional org-wide opt-out marker
 ```
 
 The generic `pipelines.test.ts` auto-discovers and parametrizes one Vitest case
-per `<case>.json`. Add a fixture → tests run automatically. Remove a fixture →
-tests stop running. No code changes.
+per `<case>.json`. Every pipeline must have a corresponding entry in
+`default/samples.yml`, a packaged `data/samples/<sample-id>.json`, and matching
+input and expected fixtures under `tests/fixtures/<pipeline-name>/`. Missing
+registration, input, expected output, or assertions fails the suite.
 
 ## Cribl version matrix
 

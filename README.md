@@ -35,8 +35,8 @@ target org (standard user PATs typically can't). `make install` needs Node
 Replace template placeholders before opening your first PR:
 
 - `package.json` — `name`, `displayName`, `description`, `tags`, `author`
-- `.github/workflows/test.yml` — flip `pack_type:` from `edge` to `stream` if
-  this is a Cribl Stream pack (default is `edge`)
+- `.github/workflows/test.yml` — keep `pack_type:` as `stream` for Cribl Stream
+  packs; change it to `edge` only for a Cribl Edge pack.
 - `default/pack.yml` — optional: replace the empty `logo:` with a base64 PNG
   for the Cribl UI
 
@@ -56,15 +56,16 @@ make build              # build .crbl artifact
 make docker-down        # stop test container
 ```
 
-Add a fixture under `tests/fixtures/<pipeline>/<case>.json` and `make test`
-picks it up automatically — no code changes required.
+Add matching input and expected fixture files under
+`tests/fixtures/<pipeline>/`, register a packaged sample under `data/samples/`
+and `default/samples.yml`, and `make test` discovers the case automatically.
 
 End-to-end proof against a real routing engine (not `/preview`):
 
 ```sh
-node --experimental-strip-types e2e/run.ts          # 1000 events in -> counted out
-KEEP=1 node --experimental-strip-types e2e/run.ts   # keep Cribl up afterward:
-                                                    # http://localhost:19000 (admin/admin)
+make build
+node --experimental-strip-types e2e/run.ts "$(jq -r '.name + "-" + .version + ".crbl"' package.json)"
+KEEP=1 node --experimental-strip-types e2e/run.ts "$(jq -r '.name + "-" + .version + ".crbl"' package.json)"  # keep Cribl up
 ```
 
 See [`docs/e2e-testing.md`](docs/e2e-testing.md).

@@ -8,10 +8,3 @@ outputs:
     maxFileOpenTimeSec: 10
     maxFileIdleTimeSec: 10
     baseFileName: events
-  fs-default:
-    type: filesystem
-    destPath: /tmp/out/default
-    format: json
-    maxFileOpenTimeSec: 10
-    maxFileIdleTimeSec: 10
-    baseFileName: events

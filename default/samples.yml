@@ -7,3 +7,30 @@
 #     created: <unix-timestamp-ms>
 #     size: <bytes>
 #     numEvents: <count>
+
+claude-code:
+  sampleName: claude-code.json
+  pipelineId: passthrough
+  isPackOnly: true
+  description: Claude Code demo event for the passthrough pipeline.
+  created: 1767225600000
+  size: 524
+  numEvents: 1
+
+codex:
+  sampleName: codex.json
+  pipelineId: passthrough
+  isPackOnly: true
+  description: Codex demo event for the passthrough pipeline.
+  created: 1767225600000
+  size: 331
+  numEvents: 1
+
+gemini:
+  sampleName: gemini.json
+  pipelineId: passthrough
+  isPackOnly: true
+  description: Gemini demo event for the passthrough pipeline.
+  created: 1767225600000
+  size: 264
+  numEvents: 1

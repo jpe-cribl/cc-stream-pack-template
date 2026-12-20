@@ -1,40 +1,97 @@
-// End-to-end proof: start a real Cribl Stream container, copy in a worker
-// config, commit it in Cribl's internal git (no uncommitted state — same
-// discipline as a real change), push NDJSON events through a tcpjson input,
-// and count what lands in each filesystem destination. No preview API — the
-// real routing engine, clones, Final flags and all.
+// Install a built Cribl pack, send its packaged samples through its routes,
+// and compare the routed output with the matching test fixtures.
 //
-// Usage: node --experimental-strip-types e2e/run.ts [scenarioDir...]
-// A scenario dir contains cribl/ (copied to $CRIBL_HOME/local/cribl) and
-// expect.json ({ dest: expectedCount }). Defaults to e2e/ itself (with
-// e2e/cribl and e2e/expect.json).
+// Usage: node --experimental-strip-types e2e/run.ts <pack.crbl>
+
 import { execFileSync } from "node:child_process";
 import {
   cpSync,
+  existsSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
   rmSync,
   statSync,
+  writeFileSync,
 } from "node:fs";
 import net from "node:net";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, join, resolve } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 
 const IMAGE = process.env.CRIBL_IMAGE ?? "cribl/cribl:latest";
 const CONTAINER = "cribl-e2e";
 const API_PORT = 19000;
 const TCP_PORT = 10070;
-const EVENT_COUNT = Number(process.env.EVENT_COUNT ?? 1000);
+const REPO_ROOT = resolve(import.meta.dirname, "..");
+const FIXTURES_DIR = join(REPO_ROOT, "tests", "fixtures");
 
 const docker = (...args: string[]): string =>
   execFileSync("docker", args, { encoding: "utf8" });
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-// Config is COPIED in (docker cp) rather than bind-mounted: Cribl persists
-// config via rename(), which fails (EBUSY) over bind-mounted files — UI
-// edits would silently not persist and Cribl's internal git would fight
-// the mounts. With copies, Cribl fully owns its files.
+export type EventShape = Record<string, unknown>;
+
+function loadEvents(filePath: string): EventShape[] {
+  const raw = readFileSync(filePath, "utf8");
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed)
+      ? (parsed as EventShape[])
+      : [parsed as EventShape];
+  } catch {
+    return raw
+      .split(/\r?\n/)
+      .filter(Boolean)
+      .map((line) => JSON.parse(line) as EventShape);
+  }
+}
+
+function sampleFiles(packRoot: string): string[] {
+  const dir = join(packRoot, "data", "samples");
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir)
+    .filter((name) => name.endsWith(".json"))
+    .sort()
+    .map((name) => join(dir, name));
+}
+
+function findExpectedEvents(
+  sampleFile: string,
+  input: EventShape[],
+): EventShape[] {
+  const sampleId = basename(sampleFile, ".json");
+  const matchingFixtures: string[] = [];
+  for (const entry of readdirSync(FIXTURES_DIR, { withFileTypes: true }).sort(
+    (a, b) => a.name.localeCompare(b.name),
+  )) {
+    if (!entry.isDirectory()) continue;
+    const inputFile = join(FIXTURES_DIR, entry.name, `${sampleId}.json`);
+    if (!existsSync(inputFile)) continue;
+    if (!isDeepStrictEqual(loadEvents(inputFile), input)) {
+      throw new Error(
+        `Pack sample '${sampleId}' does not match its fixture input at ${inputFile}`,
+      );
+    }
+    matchingFixtures.push(
+      join(FIXTURES_DIR, entry.name, `${sampleId}.expected.json`),
+    );
+  }
+
+  if (matchingFixtures.length !== 1) {
+    throw new Error(
+      `Pack sample '${sampleId}' must match exactly one fixture input; found ${matchingFixtures.length}`,
+    );
+  }
+  const expectedFile = matchingFixtures[0];
+  if (expectedFile === undefined || !existsSync(expectedFile)) {
+    throw new Error(`Pack sample '${sampleId}' has no expected output fixture`);
+  }
+  return loadEvents(expectedFile);
+}
+
+// Cribl persists configuration via rename(), which fails over bind-mounted
+// files. Copy the worker config into the container before it starts.
 export function startCribl(configDir: string, outDir: string): void {
   try {
     docker("rm", "-f", CONTAINER);
@@ -53,13 +110,14 @@ export function startCribl(configDir: string, outDir: string): void {
     `${outDir}:/tmp/out`,
     IMAGE,
   );
-  // The image has no /opt/cribl/local until first boot — stage the tree and
-  // copy it in one shot.
   const stage = mkdtempSync(join(tmpdir(), "cribl-local-"));
-  cpSync(configDir, join(stage, "cribl"), { recursive: true });
-  docker("cp", stage, `${CONTAINER}:/opt/cribl/local`);
-  rmSync(stage, { recursive: true, force: true });
-  docker("start", CONTAINER);
+  try {
+    cpSync(configDir, join(stage, "cribl"), { recursive: true });
+    docker("cp", stage, `${CONTAINER}:/opt/cribl/local`);
+    docker("start", CONTAINER);
+  } finally {
+    rmSync(stage, { recursive: true, force: true });
+  }
 }
 
 export async function waitHealthy(timeoutSec = 90): Promise<void> {
@@ -68,7 +126,6 @@ export async function waitHealthy(timeoutSec = 90): Promise<void> {
     try {
       const res = await fetch(`http://localhost:${API_PORT}/api/v1/health`);
       if (res.ok) {
-        // Health turns green before workers finish loading inputs; give them a beat.
         await sleep(6000);
         return;
       }
@@ -80,73 +137,128 @@ export async function waitHealthy(timeoutSec = 90): Promise<void> {
   throw new Error(`Cribl not healthy after ${timeoutSec}s`);
 }
 
-// Commit the config in Cribl's internal git before any data flows — a test
-// isn't valid with uncommitted Cribl state.
-export async function commitCriblConfig(message: string): Promise<void> {
-  const base = `http://localhost:${API_PORT}/api/v1`;
-  const login = await fetch(`${base}/auth/login`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      username: "admin",
-      password: process.env.CRIBL_PASSWORD ?? "admin",
-    }),
-  });
-  if (!login.ok)
-    throw new Error(
-      "Cribl API login failed — set CRIBL_PASSWORD if this instance's admin password was changed",
-    );
-  const { token } = (await login.json()) as { token: string };
-  const commit = await fetch(`${base}/version/commit`, {
+async function login(): Promise<string> {
+  const response = await fetch(
+    `http://localhost:${API_PORT}/api/v1/auth/login`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        username: "admin",
+        password: process.env.CRIBL_PASSWORD ?? "admin",
+      }),
+    },
+  );
+  if (!response.ok)
+    throw new Error(`Cribl API login failed: HTTP ${response.status}`);
+  const body = (await response.json()) as { token: string };
+  return body.token;
+}
+
+async function installPack(
+  artifactPath: string,
+  packId: string,
+): Promise<void> {
+  const token = await login();
+  const tarball = readFileSync(artifactPath);
+  const filename = basename(artifactPath);
+  const upload = await fetch(
+    `http://localhost:${API_PORT}/api/v1/packs?filename=${encodeURIComponent(filename)}&size=${tarball.length}`,
+    {
+      method: "PUT",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/octet-stream",
+      },
+      body: new Uint8Array(tarball),
+    },
+  );
+  if (!upload.ok)
+    throw new Error(`Cribl pack upload failed: HTTP ${upload.status}`);
+  const uploadBody = (await upload.json()) as unknown;
+  const install = await fetch(`http://localhost:${API_PORT}/api/v1/packs`, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${token}`,
       "Content-Type": "application/json",
     },
-    body: JSON.stringify({ message }),
+    body: JSON.stringify(uploadBody),
   });
-  if (!commit.ok)
-    throw new Error(`cribl config commit failed: ${await commit.text()}`);
+  if (!install.ok) {
+    throw new Error(`Cribl pack installation failed: HTTP ${install.status}`);
+  }
+
+  const deadline = Date.now() + 30_000;
+  while (Date.now() < deadline) {
+    const response = await fetch(`http://localhost:${API_PORT}/api/v1/packs`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (!response.ok) {
+      throw new Error(`Cribl pack listing failed: HTTP ${response.status}`);
+    }
+    const body = (await response.json()) as { items?: { id?: string }[] };
+    if (body.items?.some((pack) => pack.id === packId)) return;
+    await sleep(500);
+  }
+  throw new Error(`Cribl pack '${packId}' did not register within 30s`);
 }
 
-export type EventShape = Record<string, unknown>;
+function setPackRoute(packId: string): void {
+  const route = `id: default\ngroups: {}\nroutes:\n  - id: default\n    name: Default\n    filter: "true"\n    pipeline: "pack:${packId}"\n    output: fs-out\n    final: true\n    disabled: false\noutput: default\nfunctions: []\n`;
+  const stage = mkdtempSync(join(tmpdir(), "cribl-route-"));
+  const routePath = join(stage, "route.yml");
+  try {
+    writeFileSync(routePath, route);
+    docker(
+      "cp",
+      routePath,
+      `${CONTAINER}:/opt/cribl/local/cribl/pipelines/route.yml`,
+    );
+  } finally {
+    rmSync(stage, { recursive: true, force: true });
+  }
+}
 
-export function makeEvents(count: number): EventShape[] {
-  return Array.from({ length: count }, (_, seq) => ({
-    _raw: `event ${seq}`,
-    index: "prod",
-    sourcetype: "cribl:demo",
-    seq,
-  }));
+async function commitCriblConfig(message: string): Promise<void> {
+  const token = await login();
+  const response = await fetch(
+    `http://localhost:${API_PORT}/api/v1/version/commit`,
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ message }),
+    },
+  );
+  if (!response.ok) {
+    throw new Error(`Cribl config commit failed: HTTP ${response.status}`);
+  }
 }
 
 function sendOnce(events: EventShape[]): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const sock = net.connect(TCP_PORT, "127.0.0.1", () => {
-      for (const e of events) sock.write(`${JSON.stringify(e)}\n`);
-      sock.end();
+  return new Promise((resolvePromise, reject) => {
+    const socket = net.connect(TCP_PORT, "127.0.0.1", () => {
+      for (const event of events) socket.write(`${JSON.stringify(event)}\n`);
+      socket.end();
     });
-    sock.on("close", (hadError) =>
-      hadError ? reject(new Error("socket closed with error")) : resolve(),
+    socket.on("close", (hadError) =>
+      hadError
+        ? reject(new Error("socket closed with error"))
+        : resolvePromise(),
     );
-    sock.on("error", () => {
-      /* surfaced via close(hadError) */
-    });
+    socket.on("error", reject);
   });
 }
 
-// The tcpjson input can accept-then-reset connections while the worker is
-// still starting, so retry the whole batch until one send completes cleanly.
-export async function sendEvents(
-  events: EventShape[],
-  retries = 10,
-): Promise<void> {
+async function sendEvents(events: EventShape[], retries = 10): Promise<void> {
   for (let attempt = 1; ; attempt++) {
     try {
       await sendOnce(events);
       return;
-    } catch (err) {
-      if (attempt >= retries) throw err;
+    } catch (error) {
+      if (attempt >= retries) throw error;
       await sleep(3000);
     }
   }
@@ -155,173 +267,178 @@ export async function sendEvents(
 function ndjsonFiles(dir: string): string[] {
   let entries: string[];
   try {
-    entries = readdirSync(dir);
+    entries = readdirSync(dir).sort();
   } catch {
     return [];
   }
   return entries.flatMap((name) => {
-    const p = join(dir, name);
-    if (statSync(p).isDirectory()) return ndjsonFiles(p);
-    return name.startsWith("events") && name.endsWith(".json") ? [p] : [];
+    const filePath = join(dir, name);
+    if (statSync(filePath).isDirectory()) return ndjsonFiles(filePath);
+    return name.startsWith("events") && name.endsWith(".json")
+      ? [filePath]
+      : [];
   });
 }
 
-export function readDest(outDir: string, dest: string): EventShape[] {
-  return ndjsonFiles(join(outDir, dest)).flatMap((f) =>
-    readFileSync(f, "utf8")
+function readDest(outDir: string): EventShape[] {
+  return ndjsonFiles(join(outDir, "main")).flatMap((filePath) =>
+    readFileSync(filePath, "utf8")
       .split("\n")
       .filter(Boolean)
       .map((line) => JSON.parse(line) as EventShape),
   );
 }
 
-// Filesystem dests close files after maxFileIdleTimeSec=10; wait until every
-// expected dest's event count is stable across two polls.
-export async function waitForFlush(
+async function waitForEventCount(
   outDir: string,
-  dests: string[],
+  expectedCount: number,
   timeoutSec = 60,
 ): Promise<void> {
   const deadline = Date.now() + timeoutSec * 1000;
-  let prev = "";
+  while (Date.now() < deadline) {
+    if (readDest(outDir).length >= expectedCount) return;
+    await sleep(1000);
+  }
+  throw new Error(`Cribl output did not reach ${expectedCount} events`);
+}
+
+async function waitForFlush(outDir: string, timeoutSec = 60): Promise<void> {
+  const deadline = Date.now() + timeoutSec * 1000;
+  let previous = -1;
   while (Date.now() < deadline) {
     await sleep(5000);
-    const counts = dests.map((d) => readDest(outDir, d).length).join(",");
-    if (counts === prev && counts !== dests.map(() => 0).join(",")) return;
-    prev = counts;
+    const count = readDest(outDir).length;
+    if (count === previous) return;
+    previous = count;
   }
+  throw new Error(`Cribl output did not flush within ${timeoutSec}s`);
 }
 
-export function stopCribl(): void {
-  try {
-    docker("rm", "-f", CONTAINER);
-  } catch {
-    /* already gone */
-  }
-}
-
-export interface ScenarioResult {
-  scenario: string;
-  sent: number;
-  counts: Record<string, number>;
-  expected: Record<string, number>;
-  pass: boolean;
-}
-
-export async function runScenario(
-  scenarioDir: string,
-): Promise<ScenarioResult> {
-  const expected = JSON.parse(
-    readFileSync(join(scenarioDir, "expect.json"), "utf8"),
-  ) as Record<string, number>;
-  const dests = Object.keys(expected);
-  const outDir = mkdtempSync(join(tmpdir(), "cribl-e2e-"));
-  startCribl(join(scenarioDir, "cribl"), outDir);
-  try {
-    await waitHealthy();
-    await commitCriblConfig(`e2e scenario ${basename(scenarioDir)}`);
-    const events = makeEvents(EVENT_COUNT);
-    await sendEvents(events);
-    await waitForFlush(outDir, dests);
-    // Count unique seq values so a retried send can never inflate counts.
-    const counts = Object.fromEntries(
-      dests.map((d) => [
-        d,
-        new Set(readDest(outDir, d).map((e) => e.seq)).size,
-      ]),
+function assertPartialMatch(
+  actual: EventShape[],
+  expected: EventShape[],
+  sampleId: string,
+): void {
+  if (actual.length !== expected.length) {
+    throw new Error(
+      `Sample '${sampleId}' produced ${actual.length} events; expected ${expected.length}`,
     );
-    const pass = dests.every((d) => counts[d] === expected[d]);
-    return {
-      scenario: basename(scenarioDir),
-      sent: events.length,
-      counts,
-      expected,
-      pass,
-    };
+  }
+  for (const [index, expectedEvent] of expected.entries()) {
+    const actualEvent = actual[index];
+    if (actualEvent === undefined) continue;
+    for (const [key, value] of Object.entries(expectedEvent)) {
+      if (!Object.hasOwn(actualEvent, key)) {
+        throw new Error(
+          `Sample '${sampleId}' event ${index} is missing '${key}'`,
+        );
+      }
+      if (!isDeepStrictEqual(actualEvent[key], value)) {
+        throw new Error(
+          `Sample '${sampleId}' event ${index} field '${key}' expected ${JSON.stringify(value)}, got ${JSON.stringify(actualEvent[key])}`,
+        );
+      }
+    }
+  }
+}
+
+interface SampleResult {
+  sample: string;
+  sent: number;
+  output: number;
+  expected: number;
+}
+
+export function reportMarkdown(results: SampleResult[]): string {
+  return [
+    "# End-to-end pack results",
+    "",
+    "| Sample | Sent | Output | Expected | Result |",
+    "| --- | ---: | ---: | ---: | --- |",
+    ...results.map(
+      (result) =>
+        `| ${result.sample} | ${result.sent} | ${result.output} | ${result.expected} | ✅ pass |`,
+    ),
+    "",
+  ].join("\n");
+}
+
+export async function runPack(artifactPath: string): Promise<SampleResult[]> {
+  const packRoot = mkdtempSync(join(tmpdir(), "cribl-pack-e2e-"));
+  const outDir = mkdtempSync(join(tmpdir(), "cribl-e2e-output-"));
+  execFileSync("tar", ["-xzf", artifactPath, "-C", packRoot]);
+  const packageJson = JSON.parse(
+    readFileSync(join(packRoot, "package.json"), "utf8"),
+  ) as { name?: string };
+  const packId = packageJson.name;
+  if (packId === undefined || packId.length === 0) {
+    throw new Error("Built pack is missing package.json name");
+  }
+  const samples = sampleFiles(packRoot);
+  if (samples.length === 0) {
+    throw new Error("Built pack contains no data/samples/*.json files");
+  }
+
+  const results: SampleResult[] = [];
+  try {
+    startCribl(join(import.meta.dirname, "cribl"), outDir);
+    await waitHealthy();
+    await installPack(artifactPath, packId);
+    setPackRoute(packId);
+    docker("restart", CONTAINER);
+    await waitHealthy();
+    await commitCriblConfig("e2e install built pack and route sample events");
+
+    for (const sampleFile of samples) {
+      const sampleId = basename(sampleFile, ".json");
+      const input = loadEvents(sampleFile);
+      const expected = findExpectedEvents(sampleFile, input);
+      const previousCount = readDest(outDir).length;
+      await sendEvents(input);
+      await waitForEventCount(outDir, previousCount + expected.length);
+      await waitForFlush(outDir);
+      const actual = readDest(outDir).slice(previousCount);
+      assertPartialMatch(actual, expected, sampleId);
+      results.push({
+        sample: sampleId,
+        sent: input.length,
+        output: actual.length,
+        expected: expected.length,
+      });
+    }
   } finally {
-    // KEEP=1 leaves the container running for inspection at
-    // http://localhost:19000; next run recycles it.
     if (process.env.KEEP === "1") {
       console.error(
         `container ${CONTAINER} kept alive — Cribl UI: http://localhost:${API_PORT}`,
       );
     } else {
-      stopCribl();
+      try {
+        docker("rm", "-f", CONTAINER);
+      } catch {
+        /* already gone */
+      }
+    }
+    rmSync(packRoot, { recursive: true, force: true });
+    if (process.env.KEEP !== "1") {
+      rmSync(outDir, { recursive: true, force: true });
     }
   }
-}
-
-// One flow picture per scenario: events in on the left, where they ended up
-// on the right. Renders natively on GitHub — no tooling needed to read it.
-// Brand palette (docs / private docs site): teal accent ramp on dark navy.
-const MERMAID_INIT = `%%{init: {"theme": "base", "themeVariables": {
-  "primaryColor": "#0b1d2a", "primaryTextColor": "#f4efe6", "primaryBorderColor": "#4fb3a9",
-  "lineColor": "#4fb3a9", "edgeLabelBackground": "#1f4f4a", "textColor": "#f4efe6",
-  "fontFamily": "ui-sans-serif, sans-serif"
-}}}%%`;
-const BOX_OK = "fill:#2f7e78,stroke:#aee4dd,stroke-width:2px,color:#f4efe6";
-const BOX_FAIL = "fill:#b3261e,stroke:#ffd8d6,stroke-width:2px,color:#ffffff";
-const BOX_NEUTRAL =
-  "fill:#0b1d2a,stroke:#4fb3a9,stroke-dasharray:4,color:#aee4dd";
-
-function mermaidFlow(r: ScenarioResult): string {
-  const lines = [
-    "```mermaid",
-    MERMAID_INIT,
-    "flowchart LR",
-    `  IN(["${r.sent.toLocaleString("en-US")} events sent"]) --> C{"Cribl Routes"}`,
-  ];
-  for (const [dest, got] of Object.entries(r.counts)) {
-    const ok = got === r.expected[dest];
-    const box = ok ? (got === 0 ? BOX_NEUTRAL : BOX_OK) : BOX_FAIL;
-    lines.push(
-      `  C -->|"${got.toLocaleString("en-US")}"| ${dest}["${ok ? "" : "⚠️ "}${dest}"]`,
-      `  style ${dest} ${box}`,
-    );
-  }
-  lines.push("```");
-  return lines.join("\n");
-}
-
-export function reportMarkdown(results: ScenarioResult[]): string {
-  const lines: string[] = ["# End-to-end results", ""];
-  for (const r of results) {
-    lines.push(
-      `## ${r.scenario} — ${r.pass ? "✅ pass" : "❌ FAIL"}`,
-      "",
-      r.pass
-        ? `✅ **All ${r.sent.toLocaleString("en-US")} events accounted for.**`
-        : "❌ **Counts did not match expectations — see below.**",
-      "",
-      mermaidFlow(r),
-      "",
-      "<details><summary>Detailed counts (click to expand)</summary>",
-      "",
-      "| Destination | Actual | Expected |",
-      "| --- | --- | --- |",
-      ...Object.keys(r.expected).map(
-        (d) =>
-          `| ${d} | ${r.counts[d]}${r.counts[d] === r.expected[d] ? "" : " ⚠️"} | ${r.expected[d]} |`,
-      ),
-      "",
-      "</details>",
-      "",
-    );
-  }
-  return lines.join("\n");
+  return results;
 }
 
 const isMain = process.argv[1]?.endsWith("run.ts");
 if (isMain) {
-  const dirs = process.argv.slice(2);
-  const scenarioDirs = dirs.length > 0 ? dirs : [import.meta.dirname];
-  const results: ScenarioResult[] = [];
-  for (const dir of scenarioDirs) results.push(await runScenario(dir));
-  const md = reportMarkdown(results);
-  console.log(md);
+  const artifacts = process.argv.slice(2);
+  if (artifacts.length !== 1) {
+    throw new Error(
+      "Usage: node --experimental-strip-types e2e/run.ts <pack.crbl>",
+    );
+  }
+  const results = await runPack(resolve(artifacts[0] ?? ""));
+  const markdown = reportMarkdown(results);
+  console.log(markdown);
   if (process.env.GITHUB_STEP_SUMMARY) {
     const { appendFileSync } = await import("node:fs");
-    appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${md}\n`);
+    appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${markdown}\n`);
   }
-  process.exit(results.every((r) => r.pass) ? 0 : 1);
 }

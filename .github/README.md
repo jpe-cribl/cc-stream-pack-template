@@ -1,15 +1,16 @@
 # `.github/` — workflow callers for Cribl packs
 
-The workflows in this directory are thin callers. Each one runs a job by calling
-a reusable workflow from a shared org repository at a pinned ref. The shared
-workflows provide the CI behavior and shared scripts.
+Most workflows in this directory call reusable workflows from shared org
+repositories. `test.yml` also builds and verifies the PR pack artifact, then
+calls the local `e2e.yml` workflow to test that artifact.
 
 ## Installation
 
 These caller workflows are copied when a pack is scaffolded from the template.
 Shared CI scripts are checked out under `.gh-shared/` in CI.
 
-Set the pack type in `test.yml` when scaffolding a pack:
+The template is a Stream pack, so keep `pack_type` set to `stream`. Change it
+to `edge` only when scaffolding an Edge pack:
 
 ```yaml
 with:
@@ -21,8 +22,8 @@ with:
 | File | Runs on | Calls |
 | --- | --- | --- |
 | `ci-gate.yml` | PR opened, synchronized, or reopened | `_ci-gate.yml` in `JacobPEvans/.github`; reports `gate / Merge Gate` |
-| `test.yml` | PR touching `default/`, `data/samples/`, `tests/`, `scripts/`, `package.json`; push to `main` | `cribl-pack-test.yml` in `jpe-cribl/.github` |
-| `e2e.yml` | Manual dispatch; PR touching `e2e/**` | `cribl-pack-e2e.yml` in `jpe-cribl/.github` |
+| `test.yml` | Every PR; push to `main` | `cribl-pack-test.yml` in `jpe-cribl/.github`, then builds and verifies the pack artifact; calls `e2e.yml` for PRs |
+| `e2e.yml` | Called by `test.yml` for every PR | Installs the verified `.crbl` artifact and tests packaged samples through Pack routes |
 | `pack-release.yml` | Tag `vX.Y.Z`, or `vX.Y.Z-RC<n>` / `vX.Y.Z-TC<n>` | `cribl-pack-release.yml` in `jpe-cribl/.github`; not run on the template |
 | `release.yml` | Push to `main`; PR lifecycle events | `_release.yml` in `JacobPEvans/.github`; not run on the template |
 | `review-thread-resolver.yml` | PR synchronized; PR review submitted | `review-thread-resolver.yml` in `JacobPEvans/.github-ai` |
