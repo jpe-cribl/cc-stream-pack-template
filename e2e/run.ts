@@ -16,8 +16,10 @@ import {
 } from "node:fs";
 import net from "node:net";
 import { tmpdir } from "node:os";
-import { basename, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
+import { parse as parseYaml } from "yaml";
+import { parseSimpleFilter } from "../tests/parse-filter.ts";
 
 const IMAGE = process.env.CRIBL_IMAGE ?? "cribl/cribl:latest";
 const CONTAINER = "cribl-e2e";
@@ -59,7 +61,7 @@ function sampleFiles(packRoot: string): string[] {
 function findExpectedEvents(
   sampleFile: string,
   input: EventShape[],
-): EventShape[] {
+): { pipeline: string; events: EventShape[] } {
   const sampleId = basename(sampleFile, ".json");
   const matchingFixtures: string[] = [];
   for (const entry of readdirSync(FIXTURES_DIR, { withFileTypes: true }).sort(
@@ -87,7 +89,127 @@ function findExpectedEvents(
   if (expectedFile === undefined || !existsSync(expectedFile)) {
     throw new Error(`Pack sample '${sampleId}' has no expected output fixture`);
   }
-  return loadEvents(expectedFile);
+  const fixturePipeline = basename(dirname(expectedFile));
+  return { pipeline: fixturePipeline, events: loadEvents(expectedFile) };
+}
+
+interface PackRoute {
+  id: string;
+  name: string;
+  filter: string;
+  pipeline: string;
+  disabled: boolean;
+}
+
+export function loadPackRoutes(routeFile: string): PackRoute[] {
+  const parsed = parseYaml(readFileSync(routeFile, "utf8")) as {
+    routes?: unknown;
+  };
+  if (!Array.isArray(parsed.routes) || parsed.routes.length === 0) {
+    throw new Error(`Built pack contains no routes in ${routeFile}`);
+  }
+  return parsed.routes.map((value, index) => {
+    if (value === null || typeof value !== "object" || Array.isArray(value)) {
+      throw new Error(`Pack route ${index} is invalid in ${routeFile}`);
+    }
+    const route = value as Record<string, unknown>;
+    if (
+      typeof route.id !== "string" ||
+      typeof route.filter !== "string" ||
+      typeof route.pipeline !== "string" ||
+      (route.name !== undefined && typeof route.name !== "string") ||
+      (route.disabled !== undefined && typeof route.disabled !== "boolean")
+    ) {
+      throw new Error(
+        `Pack route ${index} is missing a valid id, name, filter, pipeline, or disabled flag in ${routeFile}`,
+      );
+    }
+    return {
+      id: route.id,
+      name: typeof route.name === "string" ? route.name : route.id,
+      filter: route.filter,
+      pipeline: route.pipeline,
+      disabled: route.disabled === true,
+    };
+  });
+}
+
+function routeMatches(route: PackRoute, event: EventShape): boolean {
+  if (route.filter === "true") return true;
+  const parsed = parseSimpleFilter(route.filter);
+  if (parsed.kind === "unsupported") {
+    throw new Error(
+      `Route '${route.id}' uses unsupported E2E filter '${parsed.expression}'`,
+    );
+  }
+  const value = event[parsed.field];
+  return value !== undefined && String(value) === parsed.value;
+}
+
+export function assertSampleRoutes(
+  routes: PackRoute[],
+  input: EventShape[],
+  expectedPipeline: string,
+  sampleId: string,
+): PackRoute {
+  let selected: PackRoute | undefined;
+  for (const [index, event] of input.entries()) {
+    const route = routes.find(
+      (candidate) =>
+        candidate.disabled !== true && routeMatches(candidate, event),
+    );
+    if (route === undefined) {
+      throw new Error(
+        `Sample '${sampleId}' event ${index} matched no Pack route`,
+      );
+    }
+    if (route.id === "default") {
+      throw new Error(
+        `Sample '${sampleId}' event ${index} fell through to Pack route '${route.id}'`,
+      );
+    }
+    if (route.pipeline !== expectedPipeline) {
+      throw new Error(
+        `Sample '${sampleId}' event ${index} matched Pack route '${route.id}' and pipeline '${route.pipeline}', expected pipeline '${expectedPipeline}'`,
+      );
+    }
+    if (selected !== undefined && selected.id !== route.id) {
+      throw new Error(
+        `Sample '${sampleId}' event ${index} matched Pack route '${route.id}', but earlier events matched '${selected.id}'`,
+      );
+    }
+    selected = route;
+  }
+  if (selected === undefined) {
+    throw new Error(`Sample '${sampleId}' has no input events to route`);
+  }
+  return selected;
+}
+
+export function assertRoutedMetadata(
+  actual: EventShape[],
+  expectedRoute: PackRoute,
+  expectedPipeline: string,
+  sampleId: string,
+): void {
+  for (const [index, event] of actual.entries()) {
+    const route = event.cribl_route;
+    if (route !== expectedRoute.id && route !== expectedRoute.name) {
+      throw new Error(
+        `Sample '${sampleId}' output ${index} reports route '${String(route)}', expected Pack route '${expectedRoute.id}'`,
+      );
+    }
+    if (event.cribl_pipe !== expectedPipeline) {
+      throw new Error(
+        `Sample '${sampleId}' output ${index} reports pipeline '${String(event.cribl_pipe)}', expected '${expectedPipeline}'`,
+      );
+    }
+    if (event.cribl_output !== "fs-out") {
+      throw new Error(
+        `Sample '${sampleId}' output ${index} reports destination '${String(event.cribl_output)}', expected 'fs-out'`,
+      );
+    }
+  }
 }
 
 // Cribl persists configuration via rename(), which fails over bind-mounted
@@ -203,17 +325,25 @@ async function installPack(
   throw new Error(`Cribl pack '${packId}' did not register within 30s`);
 }
 
-function setPackRoute(packId: string): void {
-  const route = `id: default\ngroups: {}\nroutes:\n  - id: default\n    name: Default\n    filter: "true"\n    pipeline: "pack:${packId}"\n    output: fs-out\n    final: true\n    disabled: false\noutput: default\nfunctions: []\n`;
-  const stage = mkdtempSync(join(tmpdir(), "cribl-route-"));
-  const routePath = join(stage, "route.yml");
+function setSourcePack(packId: string): void {
+  // Source pre-processing attaches the installed Pack, so its packaged route
+  // table runs before the unchanged group route sends __group output to fs-out.
+  const inputFile = join(import.meta.dirname, "cribl", "inputs.yml");
+  const template = readFileSync(inputFile, "utf8");
+  const marker =
+    "    # e2e attaches the installed Pack as this source's pre-processing Pack\n";
+  if (template.split(marker).length !== 2) {
+    throw new Error(`Expected one source Pack marker in ${inputFile}`);
+  }
+  const configured = template.replace(
+    marker,
+    `    pipeline: ${JSON.stringify(`pack:${packId}`)}\n`,
+  );
+  const stage = mkdtempSync(join(tmpdir(), "cribl-input-"));
+  const inputPath = join(stage, "inputs.yml");
   try {
-    writeFileSync(routePath, route);
-    docker(
-      "cp",
-      routePath,
-      `${CONTAINER}:/opt/cribl/local/cribl/pipelines/route.yml`,
-    );
+    writeFileSync(inputPath, configured);
+    docker("cp", inputPath, `${CONTAINER}:/opt/cribl/local/cribl/inputs.yml`);
   } finally {
     rmSync(stage, { recursive: true, force: true });
   }
@@ -380,11 +510,14 @@ export async function runPack(artifactPath: string): Promise<SampleResult[]> {
   }
 
   const results: SampleResult[] = [];
+  const routes = loadPackRoutes(
+    join(packRoot, "default", "pipelines", "route.yml"),
+  );
   try {
     startCribl(join(import.meta.dirname, "cribl"), outDir);
     await waitHealthy();
     await installPack(artifactPath, packId);
-    setPackRoute(packId);
+    setSourcePack(packId);
     docker("restart", CONTAINER);
     await waitHealthy();
     await commitCriblConfig("e2e install built pack and route sample events");
@@ -392,18 +525,25 @@ export async function runPack(artifactPath: string): Promise<SampleResult[]> {
     for (const sampleFile of samples) {
       const sampleId = basename(sampleFile, ".json");
       const input = loadEvents(sampleFile);
-      const expected = findExpectedEvents(sampleFile, input);
+      const fixture = findExpectedEvents(sampleFile, input);
+      const expectedRoute = assertSampleRoutes(
+        routes,
+        input,
+        fixture.pipeline,
+        sampleId,
+      );
       const previousCount = readDest(outDir).length;
       await sendEvents(input);
-      await waitForEventCount(outDir, previousCount + expected.length);
+      await waitForEventCount(outDir, previousCount + fixture.events.length);
       await waitForFlush(outDir);
       const actual = readDest(outDir).slice(previousCount);
-      assertPartialMatch(actual, expected, sampleId);
+      assertPartialMatch(actual, fixture.events, sampleId);
+      assertRoutedMetadata(actual, expectedRoute, fixture.pipeline, sampleId);
       results.push({
-        sample: sampleId,
+        sample: `${sampleId} (${expectedRoute.id} → ${fixture.pipeline})`,
         sent: input.length,
         output: actual.length,
-        expected: expected.length,
+        expected: fixture.events.length,
       });
     }
   } finally {

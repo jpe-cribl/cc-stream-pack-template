@@ -1,10 +1,14 @@
-# Filesystem destinations so the e2e runner can count events per output.
+# Local capture destination and system fields for route/pipeline/output assertions.
 # Cribl schema requires maxFileOpenTimeSec/maxFileIdleTimeSec >= 10.
 outputs:
   fs-out:
     type: filesystem
     destPath: /tmp/out/main
     format: json
+    systemFields:
+      - cribl_output
+      - cribl_pipe
+      - cribl_route
     maxFileOpenTimeSec: 10
     maxFileIdleTimeSec: 10
     baseFileName: events

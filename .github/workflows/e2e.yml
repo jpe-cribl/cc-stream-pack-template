@@ -42,5 +42,8 @@ jobs:
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
+      - name: Install E2E dependencies
+        working-directory: e2e
+        run: corepack pnpm@12.29.0 install --frozen-lockfile
       - name: Run pack end-to-end flow
         run: node --experimental-strip-types e2e/run.ts artifact/*.crbl
