@@ -45,6 +45,25 @@ describe("route structure", () => {
       expect(config.routes?.length ?? 0).toBeGreaterThan(0);
     });
 
+    it("has exactly one default route", () => {
+      const routes = loadRoutes().routes ?? [];
+      const defaultRoutes = routes
+        .map((route, index) => ({ route, index }))
+        .filter(({ route }) => route.id === "default");
+      expect(
+        defaultRoutes,
+        "There must be exactly one default route",
+      ).toHaveLength(1);
+      const defaultRoute = defaultRoutes[0];
+      if (defaultRoute === undefined) return;
+
+      expect(defaultRoute.route.filter).toBe("true");
+      expect(defaultRoute.index).toBe(routes.length - 1);
+      expect(["passthru", "devnull"]).toContain(defaultRoute.route.pipeline);
+      expect(defaultRoute.route.final).toBe(true);
+      expect(defaultRoute.route.disabled).not.toBe(true);
+    });
+
     it("routes have pipelines", () => {
       const config = loadRoutes();
       for (const route of config.routes ?? []) {
@@ -58,6 +77,8 @@ describe("route structure", () => {
     it("pipeline files exist for each route", () => {
       const config = loadRoutes();
       for (const route of config.routes ?? []) {
+        // Cribl's built-in default route pipelines do not have pack-local conf.yml files.
+        if (route.id === "default") continue;
         const conf = path.join(PIPELINES_DIR, route.pipeline, "conf.yml");
         expect(
           existsSync(conf),
@@ -69,11 +90,11 @@ describe("route structure", () => {
     it("routes use __group output (pack convention)", () => {
       const config = loadRoutes();
       const bad = (config.routes ?? [])
-        .filter((r) => r.output !== "__group")
+        .filter((r) => r.id !== "default" && r.output !== "__group")
         .map((r) => r.id);
       expect(
         bad.length,
-        `Routes not using output: __group: ${JSON.stringify(bad)}. Per pack convention,routes should target __group so source renames don't break routing.`,
+        `Non-default routes not using output: __group: ${JSON.stringify(bad)}. Per pack convention, routes should target __group so source renames don't break routing.`,
       ).toBe(0);
     });
 
@@ -117,6 +138,9 @@ describe("route flow (dynamic)", () => {
 
   for (const route of routesForFlow) {
     const routeId = route.id ?? "<anonymous>";
+    // The default route is checked structurally above. Its built-in pipeline
+    // is Cribl's pass-through/drop target, not a pack pipeline for preview.
+    if (route.id === "default") continue;
     const parsed = parseSimpleFilter(route.filter);
 
     if (parsed.kind === "unsupported") {
