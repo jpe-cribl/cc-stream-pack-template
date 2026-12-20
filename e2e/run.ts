@@ -419,9 +419,6 @@ export async function runPack(artifactPath: string): Promise<SampleResult[]> {
       }
     }
     rmSync(packRoot, { recursive: true, force: true });
-    if (process.env.KEEP !== "1") {
-      rmSync(outDir, { recursive: true, force: true });
-    }
   }
   return results;
 }
