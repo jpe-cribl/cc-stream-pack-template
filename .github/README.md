@@ -40,5 +40,4 @@ Per [`SECURITY.md`](https://github.com/JacobPEvans/.github/blob/main/SECURITY.md
 
 - Trusted (`actions/*`, `pnpm/action-setup`, `softprops/action-gh-release`):
   semver tag pins (`@v4`, etc.)
-- Untrusted (everything else): SHA pins. Renovate (per the org's
-  `renovate.json`) auto-converts version tags to SHA on first run.
+- Untrusted (everything else): SHA pins.
