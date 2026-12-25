@@ -38,6 +38,5 @@ backward compatible whenever possible.
 
 Per [`SECURITY.md`](https://github.com/JacobPEvans/.github/blob/main/SECURITY.md):
 
-- Trusted (`actions/*`, `pnpm/action-setup`, `softprops/action-gh-release`):
-  semver tag pins (`@v4`, etc.)
+- Trusted (`actions/*`, `pnpm/action-setup`): semver tag pins (`@v4`, etc.)
 - Untrusted (everything else): SHA pins.
