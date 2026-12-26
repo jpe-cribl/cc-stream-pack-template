@@ -9,7 +9,8 @@
   # stays tiny. The `follows` declaration ensures even that one input shares
   # our root nixpkgs rather than pulling its own copy.
   inputs = {
-    nixpkgs.url = "github:nixos/nixpkgs/nixpkgs-25.11-darwin";
+    pins.url = "github:jpe-nix/jpe-nix-inputs-pins?ref=v0";
+    nixpkgs.follows = "pins/nixpkgs";
     nix-devenv = {
       url = "github:JacobPEvans/nix-devenv?dir=shells/typescript&ref=v0.7.0";
       inputs.nixpkgs.follows = "nixpkgs";
@@ -25,7 +26,6 @@
     let
       systems = [
         "aarch64-darwin"
-        "x86_64-darwin"
         "x86_64-linux"
         "aarch64-linux"
       ];
